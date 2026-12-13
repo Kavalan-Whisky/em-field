@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>電磁場視覺化 EM Field</title>
+<meta name="description" content="放置電荷、追蹤電場線與等位線，開啟均勻磁場觀察勞侖茲力下的粒子圓周運動。">
+<style>
+:root{color-scheme:dark;--bg:#0d1117;--card:#161b22;--line:#30363d;--tx:#e6edf3;--mut:#9aa7b4;--acc:#f0b429;--pos:#f85149;--neg:#58a6ff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC",sans-serif;line-height:1.55}
+header,main,footer{max-width:980px;margin:auto;padding:14px}
+h1{font-size:1.55rem;margin:.2em 0}.sub{color:var(--mut);margin:.2em 0 1em}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin:12px 0}
+canvas{display:block;width:100%;height:auto;background:#0a0e14;border:1px solid var(--line);border-radius:10px;touch-action:none;cursor:crosshair}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0}
+button,select{background:#21262d;color:var(--tx);border:1px solid var(--line);border-radius:9px;padding:9px 13px;font-size:1rem;cursor:pointer;min-height:44px}
+button.on{background:var(--acc);color:#1a1400;border-color:var(--acc);font-weight:700}
+button.primary{background:#2ea043;color:#fff;border-color:#2ea043;font-weight:700}
+label{display:flex;align-items:center;gap:8px;flex:1 1 210px;color:var(--mut)}
+label.chk{flex:0 1 auto;color:var(--tx)}
+input[type=range]{flex:1;accent-color:var(--acc);min-height:32px}
+.val{color:var(--tx);font-variant-numeric:tabular-nums;min-width:3.4em;text-align:right}
+.readout{background:#0d1117;border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-variant-numeric:tabular-nums;min-height:2.6em}
+.note{color:var(--mut);font-size:.9rem}code{background:#0d1117;padding:1px 5px;border-radius:5px}
+footer{color:var(--mut);font-size:.85rem;border-top:1px solid var(--line)}
+@media(max-width:560px){h1{font-size:1.3rem}button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<header>
+<h1>🧲 電磁場視覺化</h1>
+<p class="sub">點按放置正／負電荷、拖曳移動，即時積分電場線、向量場與等位線；再開啟垂直螢幕的均勻磁場，發射測試粒子看勞侖茲力如何讓它轉圈。</p>
+</header>
+<main>
+<section class="card">
+<div class="row" role="group" aria-label="預設">
+<button type="button" data-preset="dipole" class="on">電偶極</button>
+<button type="button" data-preset="plates">平行板</button>
+<button type="button" data-preset="quadrupole">四極</button>
+<button type="button" id="btn-clear">清除全部</button>
+</div>
+<canvas id="cv" width="900" height="630" aria-label="電磁場畫布：點按新增電荷，拖曳移動電荷"></canvas>
+<p class="note">操作：點空白處新增電荷（依下方正／負模式）・拖曳電荷移動・雙擊或長按電荷刪除・移動游標查看該點場強。</p>
+<div class="readout" id="readout" role="status">游標處：將游標移到畫布上查看 E 場與電位。</div>
+<div class="row">
+<button type="button" id="mode-pos" class="on">＋ 新增正電荷</button>
+<button type="button" id="mode-neg">－ 新增負電荷</button>
+<label>電荷量 |q| <input type="range" id="in-q" min="0.5" max="5" step="0.5" value="2"><span class="val" id="v-q">2.0</span></label>
+</div>
+<div class="row">
+<label class="chk"><input type="checkbox" id="in-lines" checked> 電場線</label>
+<label class="chk"><input type="checkbox" id="in-vectors" checked> 向量箭頭</label>
+<label class="chk"><input type="checkbox" id="in-equi"> 等位線</label>
+<span class="note" id="stats"></span>
+</div>
+</section>
+
+<section class="card">
+<h2>均勻磁場與測試粒子</h2>
+<div class="row">
+<label class="chk"><input type="checkbox" id="in-bon"> 開啟均勻磁場 B（垂直螢幕）</label>
+<label>B 強度 <input type="range" id="in-b" min="-3" max="3" step="0.1" value="1"><span class="val" id="v-b">1.0</span></label>
+</div>
+<p class="note">B &gt; 0 表示指向螢幕外（⊙）、B &lt; 0 指向螢幕內（⊗）。粒子受力 <code>F = q(E + v×B)</code>，以 Boris 推力法積分（純磁場下速率守恆）。</p>
+<div class="row">
+<label>粒子初速 <input type="range" id="in-speed" min="0.5" max="4" step="0.1" value="2"><span class="val" id="v-speed">2.0</span></label>
+<label>發射角 <input type="range" id="in-angle" min="-180" max="180" step="5" value="0"><span class="val" id="v-angle">0°</span></label>
+<label class="chk"><input type="checkbox" id="in-pneg"> 粒子帶負電</label>
+</div>
+<div class="row">
+<button type="button" id="btn-launch" class="primary">🚀 發射測試粒子</button>
+<button type="button" id="btn-pause">⏸ 暫停／繼續</button>
+<button type="button" id="btn-clear-trail">清除軌跡</button>
+<span class="note" id="particle-info"></span>
+</div>
+</section>
+
+<section class="card">
+<h2>原理小抄</h2>
+<ul>
+<li><b>電場</b>（正規化單位 k=1）：<code>E = Σ q·r̂ / r²</code>，正電荷向外、負電荷向內；電位 <code>V = Σ q / r</code>。</li>
+<li><b>電場線</b>：從正電荷周圍出發，沿 E 方向以 RK2（中點法）逐步積分，直到抵達負電荷或離開畫面；只有負電荷時反向積分。</li>
+<li><b>等位線</b>：在電位網格上以 marching squares 抽取等值線，與電場線處處垂直。</li>
+<li><b>勞侖茲力</b>：<code>F = qv×B</code> 永遠垂直於速度，只改變方向不改變速率 → 圓周運動，半徑 <code>r = mv / |qB|</code>。</li>
+<li><b>Boris 推力法</b>：電場半步加速 → 磁場旋轉速度 → 電場半步加速，是電漿物理的標準積分器。</li>
+</ul>
+</section>
+</main>
+<footer>
+<p>免責聲明：本網站為非營利教育／資訊用途的互動示範，採用正規化單位（k=1、m=1）與二維近似（平行板以點電荷列近似），數值僅供概念理解，不作為工程或實驗依據。所有運算皆在本機瀏覽器進行，不上傳任何資料。</p>
+</footer>
+
+<script>
+"use strict";
+/* ================= 物理核心（正規化單位 k=1） ================= */
+const BOUNDS={xmin:-5,xmax:5,ymin:-3.5,ymax:3.5};
+const clamp=(x,lo,hi)=>x<lo?lo:x>hi?hi:x;
+
+/* 點 (x,y) 的電場 E = Σ q * (r_vec) / |r|^3（即 q r̂/r²）。
+   距離小於 0.05 時箝制，避免電荷中心奇異點。 */
+function electricField(x,y,charges){
+  let ex=0,ey=0;
+  for(const c of charges){
+    const dx=x-c.x,dy=y-c.y;
+    let r2=dx*dx+dy*dy;
+    if(r2<0.0025)r2=0.0025;
+    const r=Math.sqrt(r2);
+    const s=c.q/(r2*r);
+    ex+=s*dx;ey+=s*dy;
+  }
+  return{ex,ey,mag:Math.hypot(ex,ey)};
+}
+function potential(x,y,charges){
+  let v=0;
+  for(const c of charges){
+    const r=Math.max(Math.hypot(x-c.x,y-c.y),0.05);
+    v+=c.q/r;
+  }
+  return v;
+}
+/* 沿電場線積分：sign=+1 沿 E、-1 逆 E。RK2 中點法，固定弧長步 ds。
+   停止條件：離開邊界、抵達異號電荷（距離<stopR）、步數上限。 */
+function traceFieldLine(start,sign,charges,opts){
+  opts=opts||{};
+  const ds=opts.ds||0.05, maxSteps=opts.maxSteps||800, stopR=opts.stopR||0.16;
+  const bounds=opts.bounds||BOUNDS;
+  const pts=[{x:start.x,y:start.y}];
+  let x=start.x,y=start.y;
+  const dirAt=(px,py)=>{
+    const e=electricField(px,py,charges);
+    if(e.mag<1e-12)return null;
+    return{x:sign*e.ex/e.mag,y:sign*e.ey/e.mag};
+  };
+  for(let i=0;i<maxSteps;i++){
+    const d1=dirAt(x,y);if(!d1)break;
+    const mx=x+d1.x*ds/2,my=y+d1.y*ds/2;
+    const d2=dirAt(mx,my)||d1;
+    x+=d2.x*ds;y+=d2.y*ds;
+    pts.push({x,y});
+    if(x<bounds.xmin||x>bounds.xmax||y<bounds.ymin||y>bounds.ymax)break;
+    let arrived=false;
+    for(const c of charges){
+      /* 沿 +E 前進會抵達負電荷；沿 -E 前進會抵達正電荷 */
+      if(sign>0?c.q<0:c.q>0){
+        if(Math.hypot(x-c.x,y-c.y)<stopR){arrived=true;break;}
+      }
+    }
+    if(arrived)break;
+  }
+  return pts;
+}
+/* 全部電場線：種子沿正電荷（無正電荷則負電荷反向）周圍均布，
+   數量與 |q| 成比例並設上限以保效能。 */
+function fieldLines(charges,opts){
+  opts=opts||{};
+  const pos=charges.filter(c=>c.q>0),neg=charges.filter(c=>c.q<0);
+  const sources=pos.length?pos:neg;
+  const sign=pos.length?1:-1;
+  const lines=[];
+  for(const c of sources){
+    const n=clamp(Math.round(8*Math.abs(c.q)),8,28);
+    for(let i=0;i<n;i++){
+      const a=(i/n)*Math.PI*2;
+      const start={x:c.x+Math.cos(a)*0.18,y:c.y+Math.sin(a)*0.18};
+      lines.push(traceFieldLine(start,sign,charges,opts));
+    }
+  }
+  return lines;
+}
+/* 向量場網格資料 */
+function vectorGrid(nx,ny,charges,bounds){
+  bounds=bounds||BOUNDS;
+  const out=[];
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const x=bounds.xmin+(i+0.5)*(bounds.xmax-bounds.xmin)/nx;
+    const y=bounds.ymin+(j+0.5)*(bounds.ymax-bounds.ymin)/ny;
+    const e=electricField(x,y,charges);
+    out.push({x,y,ex:e.ex,ey:e.ey,mag:e.mag});
+  }
+  return out;
+}
+/* Marching squares：抽取電位 = level 的等位線段 */
+function equipotentialSegments(level,charges,opts){
+  opts=opts||{};
+  const nx=opts.nx||72,ny=opts.ny||50,bounds=opts.bounds||BOUNDS;
+  const dx=(bounds.xmax-bounds.xmin)/nx,dy=(bounds.ymax-bounds.ymin)/ny;
+  const V=[];
+  for(let j=0;j<=ny;j++){V.push([]);for(let i=0;i<=nx;i++)
+    V[j].push(potential(bounds.xmin+i*dx,bounds.ymin+j*dy,charges));}
+  const segs=[];
+  const lerp=(a,b)=>{const d=b-a;return Math.abs(d)<1e-12?0.5:clamp((level-a)/d,0,1);};
+  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){
+    const x0=bounds.xmin+i*dx,y0=bounds.ymin+j*dy;
+    const v00=V[j][i],v10=V[j][i+1],v11=V[j+1][i+1],v01=V[j+1][i];
+    let idx=0;
+    if(v00>level)idx|=1;if(v10>level)idx|=2;if(v11>level)idx|=4;if(v01>level)idx|=8;
+    if(idx===0||idx===15)continue;
+    /* 四邊交點：bottom, right, top, left */
+    const B={x:x0+dx*lerp(v00,v10),y:y0};
+    const R={x:x0+dx,y:y0+dy*lerp(v10,v11)};
+    const T={x:x0+dx*lerp(v01,v11),y:y0+dy};
+    const L={x:x0,y:y0+dy*lerp(v00,v01)};
+    const table={1:[L,B],2:[B,R],3:[L,R],4:[R,T],6:[B,T],7:[L,T],
+                 8:[T,L],9:[T,B],11:[R,T],12:[R,L],13:[B,R],14:[L,B]};
+    if(idx===5){segs.push([L,T],[B,R]);}
+    else if(idx===10){segs.push([L,B],[R,T]);}
+    else if(table[idx])segs.push(table[idx]);
+  }
+  return segs;
+}
+
+/* ================= 測試粒子：Boris 推力法 ================= */
+/* state {x,y,vx,vy,q,m}；B 為 z 分量（>0 出螢幕）。
+   回傳新狀態（不修改輸入）。 */
+function stepParticle(s,charges,B,dt){
+  const qm=s.q/(s.m||1);
+  const e=electricField(s.x,s.y,charges);
+  /* 半步電場加速 */
+  let vx=s.vx+qm*e.ex*dt/2, vy=s.vy+qm*e.ey*dt/2;
+  /* 磁場旋轉（Boris）：t = qB dt/(2m)，s = 2t/(1+t²) */
+  const t=qm*B*dt/2, sf=2*t/(1+t*t);
+  const vpx=vx+vy*t, vpy=vy-vx*t;          /* v' = v- + v- × t（t 沿 z） */
+  vx=vx+vpy*sf; vy=vy-vpx*sf;              /* v+ = v- + v' × s */
+  /* 半步電場加速 */
+  vx+=qm*e.ex*dt/2; vy+=qm*e.ey*dt/2;
+  return{x:s.x+vx*dt,y:s.y+vy*dt,vx,vy,q:s.q,m:s.m||1};
+}
+function simulateParticle(s0,charges,B,dt,steps){
+  const traj=[{x:s0.x,y:s0.y,vx:s0.vx,vy:s0.vy}];
+  let s=Object.assign({},s0);
+  for(let i=0;i<steps;i++){s=stepParticle(s,charges,B,dt);traj.push({x:s.x,y:s.y,vx:s.vx,vy:s.vy});}
+  return traj;
+}
+const cyclotronRadius=(speed,q,m,B)=>Math.abs(B)<1e-12?Infinity:Math.abs(m*speed/(q*B));
+
+/* ================= 預設 ================= */
+function makePreset(name){
+  if(name==="plates"){
+    const cs=[];
+    for(let i=0;i<7;i++){const y=-2.4+i*0.8;
+      cs.push({x:-2.6,y,q:1.2});cs.push({x:2.6,y,q:-1.2});}
+    return cs;
+  }
+  if(name==="quadrupole")return[
+    {x:-1.8,y:1.4,q:2},{x:1.8,y:1.4,q:-2},
+    {x:-1.8,y:-1.4,q:-2},{x:1.8,y:-1.4,q:2}];
+  return[{x:-1.8,y:0,q:2},{x:1.8,y:0,q:-2}]; /* dipole */
+}
+
+/* ================= UI 狀態 ================= */
+const state={charges:makePreset("dipole"),mode:1,magnitude:2,
+  showLines:true,showVectors:true,showEqui:false,
+  bOn:false,B:1,speed:2,angle:0,particleNegative:false,
+  particle:null,trail:[],paused:false,preset:"dipole"};
+const $=id=>document.getElementById(id);
+const cv=$("cv");
+let ctx=null;try{ctx=cv.getContext("2d");}catch(e){ctx=null;}
+
+/* 世界 ↔ 畫布座標 */
+function worldToCanvas(x,y,W,H){
+  return[(x-BOUNDS.xmin)/(BOUNDS.xmax-BOUNDS.xmin)*W,
+         H-(y-BOUNDS.ymin)/(BOUNDS.ymax-BOUNDS.ymin)*H];
+}
+function canvasToWorld(px,py,W,H){
+  return{x:BOUNDS.xmin+px/W*(BOUNDS.xmax-BOUNDS.xmin),
+         y:BOUNDS.ymin+(H-py)/H*(BOUNDS.ymax-BOUNDS.ymin)};
+}
+function fitCanvas(){
+  const w=cv.clientWidth||900;
+  const h=Math.round(w*(BOUNDS.ymax-BOUNDS.ymin)/(BOUNDS.xmax-BOUNDS.xmin));
+  const dpr=Math.min(window.devicePixelRatio||1,2);
+  cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr);
+  cv.style.height=h+"px";
+}
+let cachedLines=null,cachedEqui=null;
+function invalidate(){cachedLines=null;cachedEqui=null;}
+function draw(){
+  if(!ctx)return;
+  const W=cv.width,H=cv.height;
+  ctx.fillStyle="#0a0e14";ctx.fillRect(0,0,W,H);
+  /* 磁場符號 */
+  if(state.bOn&&state.B!==0){
+    ctx.fillStyle="rgba(240,180,41,0.5)";
+    ctx.font=`${Math.max(14,W/46)}px system-ui`;ctx.textAlign="center";ctx.textBaseline="middle";
+    for(let gx=-4.5;gx<=4.5;gx+=1)for(let gy=-3;gy<=3;gy+=1){
+      const[px,py]=worldToCanvas(gx,gy,W,H);
+      ctx.fillText(state.B>0?"⊙":"⊗",px,py);
+    }
+  }
+  /* 等位線 */
+  if(state.showEqui&&state.charges.length){
+    if(!cachedEqui){
+      cachedEqui=[];
+      for(const lv of[-4,-2.5,-1.5,-0.8,-0.4,0.4,0.8,1.5,2.5,4])
+        cachedEqui.push({lv,segs:equipotentialSegments(lv,state.charges)});
+    }
+    ctx.lineWidth=Math.max(1,W/700);
+    for(const{lv,segs}of cachedEqui){
+      ctx.strokeStyle=lv>0?"rgba(248,81,73,0.55)":"rgba(88,166,255,0.55)";
+      ctx.beginPath();
+      for(const[a,b]of segs){
+        const[ax,ay]=worldToCanvas(a.x,a.y,W,H),[bx,by]=worldToCanvas(b.x,b.y,W,H);
+        ctx.moveTo(ax,ay);ctx.lineTo(bx,by);
+      }
+      ctx.stroke();
+    }
+  }
+  /* 電場線 */
+  if(state.showLines&&state.charges.length){
+    if(!cachedLines)cachedLines=fieldLines(state.charges);
+    ctx.strokeStyle="rgba(230,237,243,0.55)";ctx.lineWidth=Math.max(1,W/650);
+    for(const line of cachedLines){
+      if(line.length<2)continue;
+      ctx.beginPath();
+      line.forEach((p,i)=>{const[px,py]=worldToCanvas(p.x,p.y,W,H);
+        i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});
+      ctx.stroke();
+      /* 中段方向箭頭 */
+      const mid=Math.floor(line.length/2);
+      if(mid>0&&mid<line.length){
+        const a=line[mid-1],b=line[mid];
+        const[ax,ay]=worldToCanvas(a.x,a.y,W,H),[bx,by]=worldToCanvas(b.x,b.y,W,H);
+        const ang=Math.atan2(by-ay,bx-ax),s=Math.max(6,W/110);
+        ctx.beginPath();
+        ctx.moveTo(bx,by);
+        ctx.lineTo(bx-s*Math.cos(ang-0.45),by-s*Math.sin(ang-0.45));
+        ctx.lineTo(bx-s*Math.cos(ang+0.45),by-s*Math.sin(ang+0.45));
+        ctx.closePath();ctx.fillStyle="rgba(230,237,243,0.8)";ctx.fill();
+      }
+    }
+  }
+  /* 向量箭頭（長度以 log 壓縮，避免近電荷爆表） */
+  if(state.showVectors&&state.charges.length){
+    const grid=vectorGrid(22,16,state.charges);
+    const cell=W/22;
+    ctx.strokeStyle="rgba(240,180,41,0.75)";ctx.fillStyle="rgba(240,180,41,0.85)";
+    ctx.lineWidth=Math.max(1,W/800);
+    for(const v of grid){
+      if(v.mag<1e-6)continue;
+      const len=cell*0.42*Math.min(1,Math.log10(1+v.mag)/1.2+0.25);
+      const ux=v.ex/v.mag,uy=v.ey/v.mag;
+      const[px,py]=worldToCanvas(v.x,v.y,W,H);
+      const ex=px+ux*len,ey=py-uy*len;
+      ctx.beginPath();ctx.moveTo(px-ux*len*0.4,py+uy*len*0.4);ctx.lineTo(ex,ey);ctx.stroke();
+      const ang=Math.atan2(ey-py,ex-px),s=Math.max(4,W/180);
+      ctx.beginPath();ctx.moveTo(ex,ey);
+      ctx.lineTo(ex-s*Math.cos(ang-0.5),ey-s*Math.sin(ang-0.5));
+      ctx.lineTo(ex-s*Math.cos(ang+0.5),ey-s*Math.sin(ang+0.5));
+      ctx.closePath();ctx.fill();
+    }
+  }
+  /* 粒子軌跡 */
+  if(state.trail.length>1){
+    ctx.strokeStyle="#3fb950";ctx.lineWidth=Math.max(1.5,W/500);ctx.beginPath();
+    state.trail.forEach((p,i)=>{const[px,py]=worldToCanvas(p.x,p.y,W,H);
+      i===0?ctx.moveTo(px,py):ctx.lineTo(px,py);});
+    ctx.stroke();
+  }
+  if(state.particle){
+    const[px,py]=worldToCanvas(state.particle.x,state.particle.y,W,H);
+    ctx.beginPath();ctx.arc(px,py,Math.max(5,W/130),0,Math.PI*2);
+    ctx.fillStyle="#3fb950";ctx.fill();ctx.strokeStyle="#fff";ctx.stroke();
+  }
+  /* 電荷 */
+  for(const c of state.charges){
+    const[px,py]=worldToCanvas(c.x,c.y,W,H);
+    const r=Math.max(11,W/55)*(0.75+Math.abs(c.q)*0.09);
+    ctx.beginPath();ctx.arc(px,py,r,0,Math.PI*2);
+    ctx.fillStyle=c.q>0?"#f85149":"#58a6ff";ctx.fill();
+    ctx.strokeStyle="#fff";ctx.lineWidth=1.5;ctx.stroke();
+    ctx.fillStyle="#fff";ctx.font=`bold ${r*1.05}px system-ui`;
+    ctx.textAlign="center";ctx.textBaseline="middle";
+    ctx.fillText(c.q>0?"+":"−",px,py);
+  }
+  updateStats();
+}
+function updateStats(){
+  const net=state.charges.reduce((s,c)=>s+c.q,0);
+  $("stats").textContent=`電荷 ${state.charges.length} 個・淨電荷 ${net>=0?"+":""}${net.toFixed(1)}`;
+}
+function refresh(){invalidate();draw();}
+
+/* 粒子動畫 */
+let rafId=null,lastTs=0;
+function animate(ts){
+  rafId=null;
+  if(!state.particle||state.paused)return;
+  const dtReal=Math.min((ts-lastTs)/1000||0.016,0.05);lastTs=ts;
+  const steps=Math.max(1,Math.round(dtReal/0.004));
+  const B=state.bOn?state.B:0;
+  for(let i=0;i<steps;i++){
+    state.particle=stepParticle(state.particle,state.charges,B,0.004);
+    if(i%3===0)state.trail.push({x:state.particle.x,y:state.particle.y});
+  }
+  if(state.trail.length>4000)state.trail.splice(0,state.trail.length-4000);
+  const p=state.particle;
+  $("particle-info").textContent=
+    `粒子位置 (${p.x.toFixed(2)}, ${p.y.toFixed(2)})・速率 ${Math.hypot(p.vx,p.vy).toFixed(2)}`+
+    (B?`・理論迴轉半徑 r=mv/|qB|=${cyclotronRadius(Math.hypot(p.vx,p.vy),p.q,1,B).toFixed(2)}`:"");
+  draw();
+  if(p.x>BOUNDS.xmin-1&&p.x<BOUNDS.xmax+1&&p.y>BOUNDS.ymin-1&&p.y<BOUNDS.ymax+1)
+    rafId=requestAnimationFrame(animate);
+  else $("particle-info").textContent+="（已離開畫面）";
+}
+function launchParticle(x,y){
+  const a=state.angle*Math.PI/180;
+  state.particle={x:x===undefined?-4.4:x,y:y===undefined?0:y,
+    vx:state.speed*Math.cos(a),vy:state.speed*Math.sin(a),
+    q:state.particleNegative?-1:1,m:1};
+  state.trail=[{x:state.particle.x,y:state.particle.y}];
+  state.paused=false;lastTs=0;
+  if(rafId)cancelAnimationFrame(rafId);
+  rafId=requestAnimationFrame(animate);
+  draw();
+}
+
+/* 互動：新增 / 拖曳 / 刪除 */
+function eventWorld(e){
+  const rect=cv.getBoundingClientRect();
+  const px=(e.clientX-rect.left)*(cv.width/(rect.width||cv.width));
+  const py=(e.clientY-rect.top)*(cv.height/(rect.height||cv.height));
+  return canvasToWorld(px,py,cv.width,cv.height);
+}
+function chargeAt(w){
+  let best=null,bd=0.42;
+  for(const c of state.charges){const d=Math.hypot(c.x-w.x,c.y-w.y);if(d<bd){bd=d;best=c;}}
+  return best;
+}
+let dragCharge=null,downAt=0,downPos=null,longTimer=null;
+cv.addEventListener("pointerdown",e=>{
+  const w=eventWorld(e);downAt=Date.now();downPos=w;
+  dragCharge=chargeAt(w);
+  try{cv.setPointerCapture(e.pointerId);}catch(err){}
+  if(dragCharge){
+    longTimer=setTimeout(()=>{
+      state.charges=state.charges.filter(c=>c!==dragCharge);
+      dragCharge=null;refresh();
+    },650);
+  }
+});
+cv.addEventListener("pointermove",e=>{
+  const w=eventWorld(e);
+  const ef=electricField(w.x,w.y,state.charges);
+  const v=potential(w.x,w.y,state.charges);
+  $("readout").textContent=
+    `游標 (${w.x.toFixed(2)}, ${w.y.toFixed(2)})：E = (${ef.ex.toFixed(3)}, ${ef.ey.toFixed(3)})，|E| = ${ef.mag.toFixed(3)}，電位 V = ${v.toFixed(3)}（正規化單位）`;
+  if(dragCharge){
+    if(Math.hypot(w.x-downPos.x,w.y-downPos.y)>0.08&&longTimer){clearTimeout(longTimer);longTimer=null;}
+    dragCharge.x=clamp(w.x,BOUNDS.xmin+0.1,BOUNDS.xmax-0.1);
+    dragCharge.y=clamp(w.y,BOUNDS.ymin+0.1,BOUNDS.ymax-0.1);
+    refresh();
+  }
+});
+cv.addEventListener("pointerup",e=>{
+  if(longTimer){clearTimeout(longTimer);longTimer=null;}
+  const w=eventWorld(e);
+  const quick=Date.now()-downAt<350;
+  const still=downPos&&Math.hypot(w.x-downPos.x,w.y-downPos.y)<0.08;
+  if(!dragCharge&&quick&&still){
+    state.charges.push({x:clamp(w.x,BOUNDS.xmin+0.1,BOUNDS.xmax-0.1),
+                        y:clamp(w.y,BOUNDS.ymin+0.1,BOUNDS.ymax-0.1),
+                        q:state.mode*state.magnitude});
+    refresh();
+  }
+  dragCharge=null;
+});
+cv.addEventListener("dblclick",e=>{
+  const c=chargeAt(eventWorld(e));
+  if(c){state.charges=state.charges.filter(x=>x!==c);refresh();}
+});
+
+/* 控制項 */
+function setMode(m){
+  state.mode=m;
+  $("mode-pos").classList.toggle("on",m>0);
+  $("mode-neg").classList.toggle("on",m<0);
+}
+$("mode-pos").addEventListener("click",()=>setMode(1));
+$("mode-neg").addEventListener("click",()=>setMode(-1));
+document.querySelectorAll("[data-preset]").forEach(btn=>{
+  btn.addEventListener("click",()=>{
+    state.preset=btn.getAttribute("data-preset");
+    state.charges=makePreset(state.preset);
+    document.querySelectorAll("[data-preset]").forEach(b=>b.classList.toggle("on",b===btn));
+    refresh();
+  });
+});
+$("btn-clear").addEventListener("click",()=>{
+  state.charges=[];state.particle=null;state.trail=[];
+  document.querySelectorAll("[data-preset]").forEach(b=>b.classList.remove("on"));
+  refresh();
+});
+function bindRange(id,valId,fmt,apply,redraw){
+  const el=$(id);
+  el.addEventListener("input",()=>{const v=parseFloat(el.value);apply(v);$(valId).textContent=fmt(v);if(redraw)refresh();});
+}
+bindRange("in-q","v-q",v=>v.toFixed(1),v=>state.magnitude=v);
+bindRange("in-b","v-b",v=>v.toFixed(1),v=>state.B=v,true);
+bindRange("in-speed","v-speed",v=>v.toFixed(1),v=>state.speed=v);
+bindRange("in-angle","v-angle",v=>v+"°",v=>state.angle=v);
+$("in-lines").addEventListener("change",e=>{state.showLines=e.target.checked;draw();});
+$("in-vectors").addEventListener("change",e=>{state.showVectors=e.target.checked;draw();});
+$("in-equi").addEventListener("change",e=>{state.showEqui=e.target.checked;draw();});
+$("in-bon").addEventListener("change",e=>{state.bOn=e.target.checked;draw();});
+$("in-pneg").addEventListener("change",e=>{state.particleNegative=e.target.checked;});
+$("btn-launch").addEventListener("click",()=>launchParticle());
+$("btn-pause").addEventListener("click",()=>{
+  state.paused=!state.paused;
+  if(!state.paused&&state.particle){lastTs=0;rafId=requestAnimationFrame(animate);}
+});
+$("btn-clear-trail").addEventListener("click",()=>{state.trail=[];state.particle=null;$("particle-info").textContent="";draw();});
+window.addEventListener("resize",()=>{fitCanvas();draw();});
+
+window.__app={BOUNDS,electricField,potential,traceFieldLine,fieldLines,vectorGrid,
+  equipotentialSegments,stepParticle,simulateParticle,cyclotronRadius,makePreset,
+  worldToCanvas,canvasToWorld,launchParticle,draw,
+  getState:()=>({charges:state.charges.map(c=>Object.assign({},c)),mode:state.mode,
+    magnitude:state.magnitude,bOn:state.bOn,B:state.B,preset:state.preset,
+    particle:state.particle?Object.assign({},state.particle):null,trailLength:state.trail.length}),
+  setCharges:cs=>{state.charges=cs.map(c=>Object.assign({},c));refresh();},
+  addCharge:(x,y,q)=>{state.charges.push({x,y,q});refresh();},
+  clearCharges:()=>{state.charges=[];refresh();}};
+fitCanvas();
+if(ctx)draw();else $("readout").textContent="此瀏覽器不支援 Canvas 2D，無法顯示場圖。";
+</script>
+</body>
+</html>
